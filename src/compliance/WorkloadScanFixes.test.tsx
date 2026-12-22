@@ -38,7 +38,12 @@ vi.mock('../common/url', () => ({
 }));
 vi.mock('../common/filedialog', () => ({ saveToFile: mocks.saveToFile }));
 vi.mock('../common/ScanNowButton', () => ({ ScanNowButton: () => <button>Scan now</button> }));
-vi.mock('../rego', () => ({ useRegoData: () => ({ controls: [] }) }));
+vi.mock('../framework/customControls', () => ({
+  useControls: () => ({
+    controls: [{ controlID: 'C-0016', name: 'Allow privilege escalation' }],
+    loading: false,
+  }),
+}));
 
 let scanKind = 'Deployment';
 vi.mock('../model', () => ({

@@ -30,18 +30,29 @@ import {
   useTheme,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ErrorContainer } from '../common/ErrorContainer';
 import { ErrorMessage } from '../common/ErrorMessage';
 import { saveToFile } from '../common/filedialog';
 import { frameworkCheck, PermittedIconButton } from '../common/permissions';
-import { getKubescapePluginUrl } from '../common/PluginHelper';
 import { StatusLabel, StatusLabelProps } from '../common/StatusLabel';
 import { getURLSegments } from '../common/url';
 import { complianceSeverity } from '../compliance/Compliance';
 import { checkUniqueness, useKubescapeNamespace } from '../custom-objects/api-queries';
 import { customObjectLabel } from '../model';
-import { Control, defaultFrameworkNames, FrameWork, Rule, useRegoData } from '../rego';
+import { Control, defaultFrameworkNames, FrameWork, useRegoData } from '../rego';
+import {
+  buildFrameworkDocument,
+  configMapDataBytes,
+  frameworkConfigMapData,
+  frameworkControlIDs,
+  frameworkFileKey,
+  maxConfigMapDataBytes,
+  parseFrameworkDocument,
+  readCustomFramework,
+  resolveControls,
+} from './customFramework';
+import { OperatorSetup } from './OperatorSetup';
 
 declare global {
   interface Window {
@@ -84,13 +95,7 @@ function FrameworkEditLoader(
   const { controls, loading: regoLoading } = useRegoData();
 
   if (configMap && !regoLoading) {
-    const controlsIDs: string[] = JSON.parse(configMap.jsonData.data.controlsIDs);
-
-    const framework = {
-      name: configMap?.jsonData.data.name,
-      description: configMap?.jsonData.data.description,
-      controls: controls.filter(c => controlsIDs?.some(controlID => controlID === c.controlID)),
-    };
+    const framework = readCustomFramework(configMap.jsonData, controls);
     return (
       <FrameworkEditor
         framework={framework}
@@ -110,8 +115,16 @@ function FrameworkEditor(
   const [configMap, setConfigMap] = useState<KubeConfigMap | undefined>(props.configMap);
   const [framework, setFramework] = useState<FrameWork>(props.framework);
   const [frameworkControls, setFrameworkControls] = useState<Control[]>(props.framework.controls);
+  // the controls of the framework file, which can be custom controls with their own rules
+  const [describedControls, setDescribedControls] = useState<Control[]>(props.framework.controls);
+  const { controls: bundledControls, frameworks: builtInFrameworks } = useRegoData();
+  const builtInNames = useMemo(
+    () => new Set(builtInFrameworks.map(builtIn => builtIn.name.toLowerCase())),
+    [builtInFrameworks]
+  );
   const { enqueueSnackbar } = useSnackbar();
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const importInput = useRef<HTMLInputElement>(null);
 
   const handleSave = async () => {
     if (!framework.name) {
@@ -126,16 +139,28 @@ function FrameworkEditor(
       return setErrorMessage('Select one or more controls');
     }
     try {
+      // Kubescape finds a framework by its name regardless of case, in its own frameworks and
+      // the mounted ones, so a custom framework must not take the name of one of its own
+      if (builtInNames.has(framework.name.toLowerCase())) {
+        return setErrorMessage(
+          `${framework.name} is the name of a framework of Kubescape. Please choose another name.`
+        );
+      }
       if (!(await checkUniqueness(framework.name, configMap?.metadata.uid, 'framework'))) {
         return setErrorMessage('Please provide a unique name for the framework.');
       }
 
+      const document = await buildFrameworkDocument(framework, frameworkControls);
+      const data = frameworkConfigMapData(framework, document);
+      const size = configMapDataBytes(data);
+      if (size > maxConfigMapDataBytes) {
+        return setErrorMessage(
+          `The framework takes ${Math.ceil(size / 1024)} KiB with its rules, more than the ` +
+            `${maxConfigMapDataBytes / 1024} KiB a ConfigMap can hold. Select fewer controls.`
+        );
+      }
       function updateConfigMapData(configMap: KubeConfigMap) {
-        configMap.data = {
-          name: framework.name,
-          description: framework.description ?? '',
-          controlsIDs: JSON.stringify(frameworkControls.map(c => c.controlID)),
-        };
+        configMap.data = data;
       }
 
       if (!configMap?.metadata.uid) {
@@ -186,34 +211,46 @@ function FrameworkEditor(
   };
 
   const handleDownload = async () => {
-    const frameworkForDownload = {
-      ...framework,
-      controlsIDs: frameworkControls.map(c => c.controlID),
-    } as FrameWork;
-
-    const regoRulesUrl = (await getKubescapePluginUrl()) + '/rego-rules.json';
-    fetch(regoRulesUrl)
-      .then(response => {
-        if (!response.ok) {
-          throw new Error(`HTTP status: ${response.status}`);
-        }
-        return response.text();
-      })
-      .then(json => {
-        const rules = JSON.parse(json) as Rule[];
-        frameworkForDownload.controls.forEach(c => {
-          c.rules = rules.filter(r => c.rulesNames?.some(ruleName => ruleName === r.name));
-        });
-        saveToFile(
-          JSON.stringify(frameworkForDownload, null, 2),
-          `${framework.name}.json`,
-          enqueueSnackbar
-        );
-      })
-      .catch(error => {
-        console.error('Error fetching rego rules:', error);
-        enqueueSnackbar(`Error fetching rego rules: ${error.message}`, { variant: 'error' });
+    try {
+      const document = await buildFrameworkDocument(framework, frameworkControls);
+      await saveToFile(
+        JSON.stringify(document, null, 2),
+        `${framework.name}.json`,
+        enqueueSnackbar
+      );
+    } catch (error: any) {
+      console.error('Error building the framework file:', error);
+      enqueueSnackbar(`Unable to build the framework file: ${error?.message ?? error}`, {
+        variant: 'error',
       });
+    }
+  };
+
+  // Fills the form with a framework file of Kubescape. Its controls replace the selection, and
+  // keep the rules of the file, so custom controls are saved with their own rego.
+  const handleImport = async (file: File) => {
+    try {
+      const document = parseFrameworkDocument(await readText(file));
+      const controls = resolveControls(
+        frameworkControlIDs(document),
+        document.controls,
+        bundledControls
+      );
+      setFramework({ ...framework, name: document.name, description: document.description });
+      setDescribedControls(controls);
+      setFrameworkControls(controls);
+      const bundledIDs = new Set(bundledControls.map(control => control.controlID));
+      const custom = controls.filter(control => !bundledIDs.has(control.controlID)).length;
+      enqueueSnackbar(
+        `Imported ${controls.length} controls from ${file.name}` +
+          (custom > 0 ? `, ${custom} of them not in the regolibrary` : '') +
+          '. Save to write them to the cluster.',
+        { variant: 'success' }
+      );
+      setErrorMessage('');
+    } catch (error: any) {
+      setErrorMessage(`Unable to import ${file.name}: ${error?.message ?? error}`);
+    }
   };
 
   return (
@@ -239,6 +276,27 @@ function FrameworkEditor(
             <Icon icon="mdi:file-download" />
           </IconButton>
         </Tooltip>
+        <Tooltip title="Import a Kubescape framework file">
+          <IconButton
+            aria-label="Import a Kubescape framework file"
+            onClick={() => importInput.current?.click()}
+          >
+            <Icon icon="mdi:file-upload" />
+          </IconButton>
+        </Tooltip>
+        <input
+          ref={importInput}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          data-testid="framework-import"
+          onChange={event => {
+            const file = event.target.files?.[0];
+            // a new choice of the same file fires the change again
+            event.target.value = '';
+            if (file) handleImport(file);
+          }}
+        />
       </Stack>
       {errorMessage && <ErrorContainer> {errorMessage} </ErrorContainer>}
       <NameValueTable
@@ -276,16 +334,35 @@ function FrameworkEditor(
           },
         ]}
       />
-      <Controls frameworkControls={frameworkControls} setFrameworkControls={setFrameworkControls} />
+      {configMap?.metadata.uid &&
+        (configMap.data?.[frameworkFileKey] ? (
+          <OperatorSetup configMapNames={[configMap.metadata.name]} />
+        ) : (
+          <OperatorSetup configMapNames={[]} withoutFrameworkFile={[framework.name]} />
+        ))}
+      <Controls
+        frameworkControls={frameworkControls}
+        setFrameworkControls={setFrameworkControls}
+        describedControls={describedControls}
+      />
     </SectionBox>
   );
 }
 
 function Controls(
-  props: Readonly<{ frameworkControls: Control[]; setFrameworkControls: Function }>
+  props: Readonly<{
+    frameworkControls: Control[];
+    setFrameworkControls: Function;
+    // the controls of the framework file
+    describedControls: Control[];
+  }>
 ) {
-  const { frameworkControls, setFrameworkControls } = props;
-  const { controls, frameworks } = useRegoData();
+  const { frameworkControls, setFrameworkControls, describedControls } = props;
+  const { controls: bundledControls, frameworks } = useRegoData();
+  const { controls, customIDs } = useMemo(
+    () => editorControls(bundledControls, describedControls, frameworkControls),
+    [bundledControls, describedControls, frameworkControls]
+  );
   const [showSelectedControls, setShowSelectedControls] = useState(false);
   const [selectedFrameworkNames, setSelectedFrameworkNames] = useState(defaultFrameworkNames);
   const [sorting, setSorting] = useState({ column: 'controlID', direction: 'asc' });
@@ -294,6 +371,7 @@ function Controls(
 
   const filteredControls = filterControls(
     controls,
+    customIDs,
     frameworks,
     frameworkControls,
     showSelectedControls,
@@ -412,21 +490,33 @@ function Controls(
                 />
               </TableCell>
               <TableCell>
-                <Link
-                  target="_blank"
-                  href={`https://kubescape.io/docs/controls/${control.controlID.toLowerCase()}`}
-                >
-                  {control.controlID}
-                </Link>
+                {customIDs.has(control.controlID) ? (
+                  control.controlID
+                ) : (
+                  <Link
+                    target="_blank"
+                    href={`https://kubescape.io/docs/controls/${control.controlID.toLowerCase()}`}
+                  >
+                    {control.controlID}
+                  </Link>
+                )}
               </TableCell>
-              <TableCell>{control.name}</TableCell>
+              <TableCell>
+                <Tooltip title={control.description ?? ''}>
+                  <span>{control.name}</span>
+                </Tooltip>
+              </TableCell>
               <TableCell>{control.category?.subCategory?.name ?? control.category?.name}</TableCell>
               <TableCell>
-                {frameworks
-                  .filter(f => f.controls.some((c: Control) => c.controlID === control.controlID))
-                  .map(f => f.name)
-                  .sort((a, b) => a.localeCompare(b))
-                  .join(', ')}
+                {customIDs.has(control.controlID)
+                  ? `Custom (${control.rules?.length ?? 0} rules)`
+                  : frameworks
+                      .filter(f =>
+                        f.controls.some((c: Control) => c.controlID === control.controlID)
+                      )
+                      .map(f => f.name)
+                      .sort((a, b) => a.localeCompare(b))
+                      .join(', ')}
               </TableCell>
               <TableCell>{severityLabel(control.baseScore)}</TableCell>
             </TableRow>
@@ -489,8 +579,50 @@ function HeaderCell(
   );
 }
 
+// File.text() is missing in older browsers
+function readText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(file);
+  });
+}
+
+/**
+ * The controls the editor offers: those of the regolibrary, where the framework file describes
+ * them in its own way, and the custom controls of the file and of the framework, which are not
+ * in the regolibrary.
+ */
+function editorControls(
+  bundledControls: Control[],
+  describedControls: Control[],
+  frameworkControls: Control[]
+): { controls: Control[]; customIDs: Set<string> } {
+  const described = new Map(describedControls.map(control => [control.controlID, control]));
+  const bundledIDs = new Set(bundledControls.map(control => control.controlID));
+  const custom = new Map<string, Control>();
+  for (const control of [...describedControls, ...frameworkControls]) {
+    if (!bundledIDs.has(control.controlID) && !custom.has(control.controlID)) {
+      custom.set(control.controlID, control);
+    }
+  }
+  return {
+    controls: [
+      ...bundledControls.map(control =>
+        described.has(control.controlID)
+          ? { ...control, ...described.get(control.controlID) }
+          : control
+      ),
+      ...custom.values(),
+    ],
+    customIDs: new Set(custom.keys()),
+  };
+}
+
 function filterControls(
   controls: Control[],
+  customIDs: Set<string>,
   frameworks: FrameWork[],
   frameworkControls: Control[],
   showSelectedControls: boolean,
@@ -500,12 +632,15 @@ function filterControls(
   const sortedControls = [...controls].sort((a, b) => a.controlID.localeCompare(b.controlID));
   let filteredControls = showSelectedControls ? frameworkControls : sortedControls;
 
-  filteredControls = filteredControls.filter(control =>
-    frameworks.some(
-      f =>
-        selectedFrameworkNames?.includes(f.name) &&
-        f.controls.some(c2 => c2.controlID === control.controlID)
-    )
+  // custom controls are in none of the frameworks of the regolibrary, and always shown
+  filteredControls = filteredControls.filter(
+    control =>
+      customIDs.has(control.controlID) ||
+      frameworks.some(
+        f =>
+          selectedFrameworkNames?.includes(f.name) &&
+          f.controls.some(c2 => c2.controlID === control.controlID)
+      )
   );
   return filteredControls.sort((a, b) => {
     const aValue = (a as any)[sorting.column];

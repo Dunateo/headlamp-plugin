@@ -15,15 +15,15 @@ import { KubescapeSettings, useSessionStorage } from '../common/sessionStorage';
 import Table from '../common/Table';
 import { getLastURLSegment } from '../common/url';
 import { GuidedComplianceExceptionForm } from '../exceptions/GuidedComplianceExceptionForm';
+import { useControls } from '../framework/customControls';
 import { RoutingName, useHLSelectedClusters } from '../index';
-import { useRegoData } from '../rego';
 import { WorkloadConfigurationScanSummary } from '../softwarecomposition/WorkloadConfigurationScanSummary';
 import { configurationScanContext } from './Compliance';
 
 export default function KubescapeControlResults() {
   const controlID = getLastURLSegment();
   const clusters = useHLSelectedClusters();
-  const { controls, loading } = useRegoData();
+  const { controls, loading } = useControls(clusters);
 
   const [isFailedControlSwitchChecked, setIsFailedControlSwitchChecked] =
     useSessionStorage<boolean>(KubescapeSettings.FailedControls, true);

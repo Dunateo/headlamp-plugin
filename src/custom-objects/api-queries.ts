@@ -18,7 +18,8 @@ export async function checkUniqueness(name: string, uid: string | undefined, cus
       if (kubernetesObject.metadata.uid === uid) {
         return;
       }
-      if (kubernetesObject.data.name === name) {
+      // Kubescape finds frameworks by their name regardless of case
+      if (kubernetesObject.data?.name?.toLowerCase() === name.toLowerCase()) {
         ok = false;
       }
     });

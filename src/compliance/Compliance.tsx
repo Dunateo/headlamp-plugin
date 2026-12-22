@@ -2,7 +2,6 @@
   Overview  page for configuration controls and resources. 
 */
 import { Icon } from '@iconify/react';
-import { request } from '@kinvolk/headlamp-plugin/lib/ApiProxy';
 import {
   Link as HeadlampLink,
   SectionBox,
@@ -35,8 +34,9 @@ import {
   markScannerExceptions,
 } from '../exceptions/apply-security-exceptions';
 import { GuidedClusterComplianceExceptionForm } from '../exceptions/GuidedClusterComplianceExceptionForm';
+import { fetchCustomFrameworks } from '../framework/customControls';
 import { RoutingName, useHLSelectedClusters } from '../index';
-import { customObjectLabel, workloadConfigurationScanSummaryClass } from '../model';
+import { workloadConfigurationScanSummaryClass } from '../model';
 import { handleListPaginationTasks as handleQueryTasks, QueryTask } from '../query';
 import { Control, FrameWork, useRegoData } from '../rego';
 import { WorkloadConfigurationScanSummary } from '../softwarecomposition/WorkloadConfigurationScanSummary';
@@ -111,7 +111,7 @@ export default function ComplianceView(): JSX.Element {
         setProgressMessage
       );
 
-      await fetchCustomFrameworks(controls, setCustomFrameworks);
+      setCustomFrameworks(await fetchCustomFrameworks(controls, clusters));
       setWorkloadScanData(workloadScans);
     }
 
@@ -472,35 +472,6 @@ function makeResultsLabel(workloadScanData: WorkloadConfigurationScanSummary[], 
   } else {
     return passedCount;
   }
-}
-
-async function fetchCustomFrameworks(
-  controls: Control[],
-  setCustomFrameworks: (customFrameworks: FrameWork[]) => void
-) {
-  const queryParams = new URLSearchParams();
-  queryParams.append('labelSelector', `${customObjectLabel}=framework`);
-  const response = await request(`api/v1/configmaps?${queryParams.toString()}`).catch(error => {
-    console.error(error);
-  });
-
-  const customFrameworks: FrameWork[] = [];
-  response?.items?.forEach((configMap: any) => {
-    let controlsIDs: string[] = [];
-    try {
-      controlsIDs = JSON.parse(configMap.data.controlsIDs) ?? [];
-    } catch {
-      console.error('Failed to parse controlsIDs for framework', configMap.metadata?.name);
-    }
-    customFrameworks.push({
-      name: configMap.data.name,
-      description: configMap.data.description,
-      controls: controls.filter(c => controlsIDs?.some(controlID => controlID === c.controlID)),
-      configmapManifestName: configMap.metadata.name,
-    });
-  });
-
-  setCustomFrameworks(customFrameworks);
 }
 
 /**

@@ -158,3 +158,30 @@ it('offers no add or delete without permission for the ConfigMaps of the Kubesca
     screen.getByLabelText('You are not allowed to create configmaps in namespace kubescape.')
   ).toBeTruthy();
 });
+
+it('gives the Helm values that mount the frameworks with a framework file', async () => {
+  mocks.configMaps.push({
+    metadata: { name: 'scanned-framework-abc123' },
+    jsonData: {
+      data: {
+        name: 'Scanned',
+        controlsIDs: '["C-9001"]',
+        'framework.json': JSON.stringify({
+          name: 'Scanned',
+          controls: [{ controlID: 'C-9001', name: 'Custom', rules: [{ name: 'r' }] }],
+        }),
+      },
+    },
+  });
+  renderPage();
+
+  expect(
+    screen.getByText(/mountPath: \/home\/nonroot\/.kubescape\/scanned-framework-abc123.json/)
+  ).toBeTruthy();
+  expect(screen.queryByText(/framework-team-baseline.json/)).toBeNull();
+  expect(
+    screen.getByText(/Without a framework file, and so not scanned: Team baseline\./)
+  ).toBeTruthy();
+  // the custom control of the file counts, though the regolibrary does not know it
+  expect(screen.getAllByRole('row')[1].textContent).toContain('Scanned1');
+});

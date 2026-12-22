@@ -26,13 +26,13 @@ import { AccessCheck, Permitted } from '../common/permissions';
 import { ScanNowButton } from '../common/ScanNowButton';
 import { useEditorTheme } from '../common/theme';
 import { getURLSegments } from '../common/url';
+import { useControls } from '../framework/customControls';
 import { fetchObject, workloadConfigurationScanClass } from '../model';
-import { useRegoData } from '../rego';
 import { WorkloadConfigurationScan } from '../softwarecomposition/WorkloadConfigurationScan';
 
 export default function KubescapeWorkloadConfigurationScanFixes() {
   const [controlID, name, namespace, cluster] = getURLSegments(-1, -2, -3, -5);
-  const { controls } = useRegoData();
+  const { controls } = useControls([cluster]);
 
   console.log(controlID, name, namespace, cluster);
   const [workloadConfigurationScan, setWorkloadConfigurationScan] =

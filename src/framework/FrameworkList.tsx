@@ -5,7 +5,7 @@ import { Link, TableColumn } from '@kinvolk/headlamp-plugin/lib/CommonComponents
 import { getCluster } from '@kinvolk/headlamp-plugin/lib/Utils';
 import { Stack, Typography } from '@mui/material';
 import { useSnackbar } from 'notistack';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import { ConfirmDeleteDialog } from '../common/ConfirmDeleteDialog';
 import { frameworkCheck, PermittedIconButton } from '../common/permissions';
@@ -14,6 +14,8 @@ import { getKubescapeNamespace, useKubescapeNamespace } from '../custom-objects/
 import { RoutingName } from '../index';
 import { customObjectLabel } from '../model';
 import { FrameWork, useRegoData } from '../rego';
+import { CustomFramework, readCustomFramework } from './customFramework';
+import { OperatorSetup } from './OperatorSetup';
 
 const { createRouteURL } = Router;
 
@@ -26,16 +28,17 @@ export function FrameworksPage() {
   // where the ConfigMaps of the custom frameworks are written
   const { kubeScapeNamespace } = useKubescapeNamespace();
 
-  const customFrameworks =
-    customFrameworkConfigmaps?.map((configMap: any) => {
-      const controlsIDs: string[] = JSON.parse(configMap.jsonData.data.controlsIDs ?? '[]') ?? [];
-      return {
-        name: configMap?.jsonData.data.name,
-        description: configMap.jsonData.data.description,
-        controls: controls.filter(c => controlsIDs?.some(controlID => controlID === c.controlID)),
-        configmapManifestName: configMap.metadata.name,
-      } as FrameWork;
-    }) ?? [];
+  // the framework files can be large, so they are only read again when a ConfigMap changes
+  const customFrameworks: CustomFramework[] = useMemo(
+    () =>
+      customFrameworkConfigmaps?.map((configMap: any) =>
+        readCustomFramework(
+          { metadata: configMap.metadata, data: configMap.jsonData?.data },
+          controls
+        )
+      ) ?? [],
+    [customFrameworkConfigmaps, controls]
+  );
 
   return (
     <Stack direction="column" sx={{ marginTop: '20px' }} spacing={0}>
@@ -61,6 +64,14 @@ export function FrameworksPage() {
           <Icon icon="mdi:add-circle" />
         </PermittedIconButton>
       </Stack>
+      <OperatorSetup
+        configMapNames={customFrameworks
+          .filter(framework => framework.hasFrameworkFile)
+          .map(framework => framework.configmapManifestName)}
+        withoutFrameworkFile={customFrameworks
+          .filter(framework => !framework.hasFrameworkFile)
+          .map(framework => framework.name)}
+      />
       <FrameworksTable
         frameworks={customFrameworks}
         routeName={RoutingName.FrameworkEdit}

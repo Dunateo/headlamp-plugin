@@ -36,7 +36,9 @@ Vulnerability image lists and detail pages show **Last evaluated** from the repo
 
 The queries to the Kubescape database use Headlamps feature `Allowed namespaces`, supporting multi tenant clusters. Configuration of this setting is done per user in Settings/Cluster.
 
-You can create custom frameworks by combining one or more controls. These frameworks are stored as a ConfigMap in the Kubernetes cluster, within the namespace where Kubescape is installed, making them reusable. Additionally, you can export the frameworks to a JSON file, which can be used with the Kubescape CLI for scanning.
+You can create custom frameworks by combining one or more controls, or import a Kubescape framework file, including controls of your own with their rego rules. These frameworks are stored as a ConfigMap in the Kubernetes cluster, within the namespace where Kubescape is installed, making them reusable. The ConfigMap holds the framework file of Kubescape under the key `framework.json`, which you can also download for the Kubescape CLI.
+
+The operator scans a custom framework when its file is mounted in `/home/nonroot/.kubescape` of the kubescape pod and the operator uses the artifacts of its image (`kubescape.downloadArtifacts: false`). The Frameworks page shows the Helm values that mount the files. A mounted file does not follow changes of the ConfigMap, so restart the kubescape deployment after changing a framework. A custom framework cannot take the name of a framework of Kubescape, in any case, as Kubescape finds frameworks by name regardless of case.
 
 You can customize the compliance scan by adding an exception policy, which allows you to exclude specific namespaces, resources, or controls from the scan. These exceptions are stored in a ConfigMap within the Kubernetes cluster. You can also export them to a JSON file and use it with the Kubescape CLI `kubescape scan --exceptions /path/to/exceptions.json`. For more information, check out the Kubescape documentation on accepting risk: https://kubescape.io/docs/accepting-risk/.
 

@@ -14,9 +14,9 @@ import { StatusLabel, StatusLabelProps } from '../common/StatusLabel';
 import HeadlampTable from '../common/Table';
 import { getURLSegments } from '../common/url';
 import { GuidedComplianceExceptionForm } from '../exceptions/GuidedComplianceExceptionForm';
+import { useControls } from '../framework/customControls';
 import { RoutingName } from '../index';
 import { fetchObject, workloadConfigurationScanClass } from '../model';
-import { useRegoData } from '../rego';
 import { WorkloadConfigurationScan } from '../softwarecomposition/WorkloadConfigurationScan';
 import { configurationScanContext } from './Compliance';
 
@@ -94,7 +94,9 @@ export default function KubescapeWorkloadConfigurationScanDetails() {
 
 function Controls(props: Readonly<{ workloadConfigurationScan: WorkloadConfigurationScan }>) {
   const { workloadConfigurationScan } = props;
-  const { controls } = useRegoData();
+  const { controls } = useControls(
+    workloadConfigurationScan.metadata.cluster ? [workloadConfigurationScan.metadata.cluster] : []
+  );
   const [exceptionControl, setExceptionControl] =
     useState<WorkloadConfigurationScan.Control | null>(null);
 
